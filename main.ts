@@ -131,11 +131,18 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
     candidates.sort((a, b) => b.crossed - a.crossed || (a.mint < b.mint ? -1 : a.mint > b.mint ? 1 : 0));
     const maxOrders = state.hello.caps.max_orders_per_batch - orders.length;
     const txFee = state.txFeeLamports();
+    // Reserve cash explicitly per buy as it is added: freeCashLamports
+    // already nets the orders still pending from earlier batches, but not
+    // the buys being built in this reply, and each buy has its own amount.
+    let reserved = 0n;
+    let buysThisBatch = 0;
     for (const c of candidates) {
       if (orders.length >= maxOrders) break;
-      if (state.committedPositionCount() + orders.filter((o) => o.side === "buy").length >= state.hello.caps.max_open_positions) break;
+      if (state.committedPositionCount() + buysThisBatch >= state.hello.caps.max_open_positions) break;
       const amount = c.cap < MAX_STAKE_LAMPORTS ? c.cap : MAX_STAKE_LAMPORTS;
-      if (state.freeCashLamports() - BigInt(orders.filter((o) => o.side === "buy").length) * (amount + txFee) < amount + txFee) continue;
+      if (state.freeCashLamports() - reserved < amount + txFee) continue;
+      reserved += amount + txFee;
+      buysThisBatch += 1;
       orders.push({ side: "buy", mint: c.mint, quote_lamports: amount, max_slippage_bps: BUY_SLIPPAGE_BPS });
     }
   }
